@@ -2,7 +2,7 @@ from typing import List, Optional
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from backend.models import Clause, Document, ReviewDecision, RiskFlag
+from backend.models import Clause, Document, LearnedPattern, ReviewDecision, RiskFlag, UserPromptMemory
 
 # ----------------------------------------------
 # Document CRUD
@@ -289,3 +289,138 @@ def get_review_decisions(
     if document_id is not None:
         query = query.filter(ReviewDecision.document_id == document_id)
     return query.order_by(ReviewDecision.id.desc()).offset(offset).limit(limit).all()
+
+# ----------------------------------------------
+# UserPromptMemory CRUD (Unlimited User Data)
+# ----------------------------------------------
+
+def create_prompt_memory(
+    db: Session,
+    user_prompt: str,
+    ai_response: str,
+    username: str = "anonymous",
+    session_id: Optional[str] = None,
+    document_id: Optional[int] = None,
+    interaction_type: str = "qa"
+) -> UserPromptMemory:
+    """Persist a user prompt and AI response without artificial storage limits."""
+    record = UserPromptMemory(
+        username=username or "anonymous",
+        session_id=session_id,
+        document_id=document_id,
+        interaction_type=interaction_type,
+        user_prompt=user_prompt,
+        ai_response=ai_response
+    )
+    db.add(record)
+    db.commit()
+    db.refresh(record)
+    return record
+
+def get_prompt_memories(
+    db: Session,
+    username: Optional[str] = None,
+    search_query: Optional[str] = None,
+    limit: int = 100,
+    offset: int = 0
+) -> List[UserPromptMemory]:
+    """Retrieve paginated user prompt memories, optionally filtered by user or search term."""
+    query = db.query(UserPromptMemory)
+    if username:
+        query = query.filter(UserPromptMemory.username == username)
+    if search_query:
+        like_term = f"%{search_query}%"
+        query = query.filter(
+            (UserPromptMemory.user_prompt.ilike(like_term)) |
+            (UserPromptMemory.ai_response.ilike(like_term))
+        )
+    return query.order_by(UserPromptMemory.id.desc()).offset(offset).limit(limit).all()
+
+def count_prompt_memories(db: Session, username: Optional[str] = None) -> int:
+    """Return total stored user interactions."""
+    query = db.query(func.count(UserPromptMemory.id))
+    if username:
+        query = query.filter(UserPromptMemory.username == username)
+    return query.scalar() or 0
+
+def update_prompt_feedback(
+    db: Session,
+    memory_id: int,
+    feedback_rating: int,
+    user_correction: Optional[str] = None
+) -> Optional[UserPromptMemory]:
+    """Update user feedback rating and optional correction on a stored prompt memory."""
+    record = db.query(UserPromptMemory).filter(UserPromptMemory.id == memory_id).first()
+    if record:
+        record.feedback_rating = feedback_rating
+        if user_correction is not None:
+            record.user_correction = user_correction
+        db.commit()
+        db.refresh(record)
+    return record
+
+# ----------------------------------------------
+# LearnedPattern CRUD (Self-Learning Rules)
+# ----------------------------------------------
+
+def create_or_update_learned_pattern(
+    db: Session,
+    topic: str,
+    learned_instruction: str,
+    pattern_type: str = "preference",
+    username: str = "global",
+    source_prompt: Optional[str] = None,
+    confidence_score: int = 85
+) -> LearnedPattern:
+    """Create a new learned rule or reinforce an existing matching rule."""
+    existing = db.query(LearnedPattern).filter(
+        LearnedPattern.learned_instruction == learned_instruction,
+        LearnedPattern.username == (username or "global")
+    ).first()
+    if existing:
+        existing.usage_count += 1
+        existing.confidence_score = min(100, existing.confidence_score + 5)
+        db.commit()
+        db.refresh(existing)
+        return existing
+
+    pattern = LearnedPattern(
+        username=username or "global",
+        pattern_type=pattern_type,
+        topic=topic,
+        learned_instruction=learned_instruction,
+        source_prompt=source_prompt,
+        confidence_score=confidence_score,
+        usage_count=1
+    )
+    db.add(pattern)
+    db.commit()
+    db.refresh(pattern)
+    return pattern
+
+def get_learned_patterns(
+    db: Session,
+    username: Optional[str] = None,
+    limit: int = 100,
+    offset: int = 0
+) -> List[LearnedPattern]:
+    """Retrieve learned patterns ordered by confidence and usage."""
+    query = db.query(LearnedPattern)
+    if username:
+        query = query.filter(
+            (LearnedPattern.username == username) | (LearnedPattern.username == "global")
+        )
+    return query.order_by(
+        LearnedPattern.confidence_score.desc(),
+        LearnedPattern.usage_count.desc(),
+        LearnedPattern.id.desc()
+    ).offset(offset).limit(limit).all()
+
+def delete_learned_pattern(db: Session, pattern_id: int) -> bool:
+    """Delete a learned pattern by ID."""
+    pattern = db.query(LearnedPattern).filter(LearnedPattern.id == pattern_id).first()
+    if pattern:
+        db.delete(pattern)
+        db.commit()
+        return True
+    return False

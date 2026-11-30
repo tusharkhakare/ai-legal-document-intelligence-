@@ -30,12 +30,25 @@ from backend.crud import (
     create_review_decision,
     get_clauses,
     get_risk_flags,
-    get_review_decisions
+    get_review_decisions,
+    create_prompt_memory,
+    get_prompt_memories,
+    count_prompt_memories,
+    update_prompt_feedback,
+    create_or_update_learned_pattern,
+    get_learned_patterns,
+    delete_learned_pattern
 )
 
 from graph.graph import graph
 from graph.nodes import analysis_progress, document_qa, analyze_realtime_clause
 from rag.document_retriever import cleanup_document_vector_store
+from rag.memory_store import (
+    save_memory_embedding,
+    retrieve_relevant_memories,
+    extract_and_learn_from_prompt,
+    _infer_topic
+)
 
 app = FastAPI(
     title = "Tata AI Legal Document Intelligence API",
@@ -63,6 +76,7 @@ class GraphRequest(BaseModel):
     document_path: str
     user_query: str
     thread_id: str
+    username: Optional[str] = "anonymous"
 
 
 class ReviewRequest(BaseModel):
@@ -72,11 +86,27 @@ class ReviewRequest(BaseModel):
 class DocumentQARequest(BaseModel):
     document_vector_store_path: str
     user_question: str
+    username: Optional[str] = "anonymous"
+    session_id: Optional[str] = None
+    document_id: Optional[int] = None
 
 class ClauseAnalysisRequest(BaseModel):
     clause_text: str
     contract_type: Optional[str] = "Commercial Contract"
     language: Optional[str] = "English"
+    username: Optional[str] = "anonymous"
+
+class MemoryFeedbackRequest(BaseModel):
+    memory_id: int
+    feedback_rating: int  # 1 (helpful) or -1 (needs correction)
+    user_correction: Optional[str] = None
+    username: Optional[str] = "anonymous"
+
+class TeachRuleRequest(BaseModel):
+    topic: Optional[str] = None
+    learned_instruction: str
+    pattern_type: Optional[str] = "preference"
+    username: Optional[str] = "global"
 
 # ----------------------------------------------
 # Create Database Tables
@@ -106,15 +136,49 @@ def health_check():
 # ----------------------------------------------
 
 @app.post("/document-qa")
-async def ask_document_question(request: DocumentQARequest):
+async def ask_document_question(request: DocumentQARequest, db: Session = Depends(get_db)):
+    username = request.username or "anonymous"
+    memory_context = retrieve_relevant_memories(
+        query=request.user_question,
+        username=username,
+        db=db
+    )
+
     answer = await asyncio.to_thread(
         document_qa,
         request.document_vector_store_path,
-        request.user_question
+        request.user_question,
+        memory_context
+    )
+
+    # Store unlimited prompt + answer in SQLite and ChromaDB vector memory
+    mem_record = create_prompt_memory(
+        db=db,
+        user_prompt=request.user_question,
+        ai_response=answer,
+        username=username,
+        session_id=request.session_id,
+        document_id=request.document_id,
+        interaction_type="qa"
+    )
+    save_memory_embedding(
+        text=f"User Question: {request.user_question}\nAssistant Answer: {answer}",
+        username=username,
+        memory_type="qa",
+        topic=_infer_topic(request.user_question),
+        memory_id=mem_record.id
+    )
+    learned_rule = extract_and_learn_from_prompt(
+        user_prompt=request.user_question,
+        db=db,
+        username=username
     )
 
     return {
-        "answer": answer
+        "answer": answer,
+        "memory_id": mem_record.id,
+        "learned_rule": learned_rule,
+        "used_memory": bool(memory_context)
     }
 
 # ----------------------------------------------
@@ -122,15 +186,38 @@ async def ask_document_question(request: DocumentQARequest):
 # ----------------------------------------------
 
 @app.post("/analyze-clause")
-async def analyze_clause(request: ClauseAnalysisRequest):
+async def analyze_clause(request: ClauseAnalysisRequest, db: Session = Depends(get_db)):
     if not request.clause_text.strip():
         raise HTTPException(status_code=400, detail="Clause text cannot be empty.")
+
+    username = request.username or "anonymous"
+    memory_context = retrieve_relevant_memories(
+        query=request.clause_text,
+        username=username,
+        db=db
+    )
 
     result = await asyncio.to_thread(
         analyze_realtime_clause,
         request.clause_text,
         request.contract_type or "Commercial Contract",
-        request.language or "English"
+        request.language or "English",
+        memory_context
+    )
+
+    mem_record = create_prompt_memory(
+        db=db,
+        user_prompt=request.clause_text,
+        ai_response=str(result),
+        username=username,
+        interaction_type="clause_scan"
+    )
+    save_memory_embedding(
+        text=f"Clause Scanned: {request.clause_text}\nRisk Verdict: {result.get('risk_level', '')} - {result.get('compliance_verdict', '')}",
+        username=username,
+        memory_type="clause_scan",
+        topic=result.get("clause_category", "general"),
+        memory_id=mem_record.id
     )
 
     return result
@@ -428,6 +515,23 @@ async def run_analysis(
         status = "analyzing"
     )
 
+    # Save audit instruction into unlimited user memory & auto-learn any rules
+    if request.user_query and request.user_query.strip():
+        extract_and_learn_from_prompt(
+            user_prompt=request.user_query,
+            db=db,
+            username=request.username or "anonymous"
+        )
+        create_prompt_memory(
+            db=db,
+            user_prompt=request.user_query,
+            ai_response=f"Audit started for document_id={request.document_id}",
+            username=request.username or "anonymous",
+            session_id=request.thread_id,
+            document_id=request.document_id,
+            interaction_type="audit"
+        )
+
     # Run LangGraph synchronously in a thread pool to avoid blocking FastAPI
     result = await asyncio.to_thread(
         graph.invoke,
@@ -716,3 +820,142 @@ async def submit_review(
         "human_review_request": None,
         "final_summary": result.get("final_summary")
     }
+
+
+# ----------------------------------------------
+# Unlimited User Memory & Self-Learning Endpoints
+# ----------------------------------------------
+
+@app.post("/memory/feedback")
+def submit_memory_feedback(request: MemoryFeedbackRequest, db: Session = Depends(get_db)):
+    """Record user feedback (👍/👎) and learn from user corrections."""
+    updated = update_prompt_feedback(
+        db=db,
+        memory_id=request.memory_id,
+        feedback_rating=request.feedback_rating,
+        user_correction=request.user_correction
+    )
+    if not updated:
+        raise HTTPException(status_code=404, detail="Memory record not found")
+
+    learned_rule = None
+    if request.user_correction and request.user_correction.strip():
+        topic = _infer_topic(updated.user_prompt + " " + request.user_correction)
+        pattern = create_or_update_learned_pattern(
+            db=db,
+            topic=topic,
+            learned_instruction=request.user_correction.strip(),
+            pattern_type="risk_correction",
+            username=request.username or updated.username,
+            source_prompt=updated.user_prompt,
+            confidence_score=95
+        )
+        save_memory_embedding(
+            text=f"User Correction ({topic}): For '{updated.user_prompt[:200]}', apply rule: {request.user_correction.strip()}",
+            username=request.username or updated.username,
+            memory_type="user_correction",
+            topic=topic,
+            memory_id=pattern.id
+        )
+        learned_rule = pattern.learned_instruction
+
+    return {
+        "status": "saved",
+        "memory_id": updated.id,
+        "feedback_rating": updated.feedback_rating,
+        "learned_rule": learned_rule
+    }
+
+
+@app.post("/memory/teach")
+def teach_ai_rule(request: TeachRuleRequest, db: Session = Depends(get_db)):
+    """Explicitly teach the AI a persistent rule or preference."""
+    if not request.learned_instruction.strip():
+        raise HTTPException(status_code=400, detail="Instruction cannot be empty.")
+
+    topic = request.topic or _infer_topic(request.learned_instruction)
+    pattern = create_or_update_learned_pattern(
+        db=db,
+        topic=topic,
+        learned_instruction=request.learned_instruction.strip(),
+        pattern_type=request.pattern_type or "preference",
+        username=request.username or "global",
+        source_prompt="Manual user instruction",
+        confidence_score=95
+    )
+    save_memory_embedding(
+        text=f"Learned Rule ({topic}): {pattern.learned_instruction}",
+        username=pattern.username,
+        memory_type="learned_rule",
+        topic=topic,
+        memory_id=pattern.id
+    )
+    return {
+        "id": pattern.id,
+        "topic": pattern.topic,
+        "learned_instruction": pattern.learned_instruction,
+        "pattern_type": pattern.pattern_type,
+        "confidence_score": pattern.confidence_score
+    }
+
+
+@app.get("/memory/history")
+def read_memory_history(
+    username: Optional[str] = None,
+    search: Optional[str] = None,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db)
+):
+    """Retrieve unlimited paginated user prompt & interaction history."""
+    total = count_prompt_memories(db, username=username)
+    items = get_prompt_memories(db, username=username, search_query=search, limit=limit, offset=offset)
+    return {
+        "total_stored": total,
+        "items": [
+            {
+                "id": m.id,
+                "username": m.username,
+                "interaction_type": m.interaction_type,
+                "user_prompt": m.user_prompt,
+                "ai_response": m.ai_response,
+                "feedback_rating": m.feedback_rating,
+                "user_correction": m.user_correction,
+                "created_at": m.created_at
+            }
+            for m in items
+        ]
+    }
+
+
+@app.get("/memory/learned")
+def read_learned_patterns(
+    username: Optional[str] = None,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db)
+):
+    """Retrieve all rules and preferences learned from user prompts and feedback."""
+    patterns = get_learned_patterns(db, username=username, limit=limit, offset=offset)
+    return [
+        {
+            "id": p.id,
+            "username": p.username,
+            "pattern_type": p.pattern_type,
+            "topic": p.topic,
+            "learned_instruction": p.learned_instruction,
+            "confidence_score": p.confidence_score,
+            "usage_count": p.usage_count,
+            "created_at": p.created_at
+        }
+        for p in patterns
+    ]
+
+
+@app.delete("/memory/learned/{pattern_id}")
+def remove_learned_pattern(pattern_id: int, db: Session = Depends(get_db)):
+    """Delete a specific learned rule."""
+    deleted = delete_learned_pattern(db, pattern_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Learned pattern not found")
+    return {"deleted": True, "id": pattern_id}

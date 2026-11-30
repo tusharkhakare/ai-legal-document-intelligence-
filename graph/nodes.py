@@ -1225,7 +1225,7 @@ def get_qa_embeddings():
 # Document Follow-up Q&A
 # --------------------------------------------------
 
-def document_qa(document_vector_store_path, user_question):
+def document_qa(document_vector_store_path, user_question, memory_context: str = ""):
 
     # Create retriever for the uploaded document
     retriever = Chroma(
@@ -1321,7 +1321,7 @@ decision.
 DOCUMENT EVIDENCE:
 {evidence_text}
 
-USER QUESTION:
+{f"PERSISTENT USER MEMORY & LEARNED RULES:{chr(10)}{memory_context}{chr(10)}" if memory_context else ""}USER QUESTION:
 {user_question}
 """
 
@@ -1349,18 +1349,19 @@ class RealTimeClauseOutput(BaseModel):
     fallback_counter_clause: str = Field(description="A professionally drafted, balanced, standard-compliant counter-clause ready for insertion")
 
 
-def analyze_realtime_clause(clause_text: str, contract_type: str = "Commercial Contract", language: str = "English") -> dict:
+def analyze_realtime_clause(clause_text: str, contract_type: str = "Commercial Contract", language: str = "English", memory_context: str = "") -> dict:
     """
     Evaluates any real-world open-world contractual clause in real-time.
     Provides risk level, score, pitfalls, commercial impact, and redline fallback counter-clause.
     """
+    memory_block = f"\nLEARNED USER RULES & PAST PREFERENCES (Apply these to your analysis):\n{memory_context}\n" if memory_context else ""
     prompt = f"""
 You are a senior enterprise legal counsel and contract risk specialist for Tata Group.
 Analyze the following real-world legal clause submitted for instant open-world risk assessment.
 
 CONTRACT CONTEXT: {contract_type}
 TARGET LANGUAGE: {language}
-
+{memory_block}
 LEGAL CLAUSE UNDER REVIEW:
 \"\"\"{clause_text}\"\"\"
 

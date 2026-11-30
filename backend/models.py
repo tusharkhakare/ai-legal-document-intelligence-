@@ -129,3 +129,41 @@ class ReviewDecision(Base):
 
     # Relationship back to the parent document
     document = relationship("Document", back_populates="review_decisions")
+
+
+# ----------------------------------------------
+# UserPromptMemory -> Stores unlimited user prompts, Q&A, and interactions.
+# ----------------------------------------------
+
+class UserPromptMemory(Base):
+    __tablename__ = "user_prompt_memories"
+
+    id = Column(Integer, primary_key=True, index=True)
+    username = Column(String, nullable=False, default="anonymous", index=True)
+    session_id = Column(String, nullable=True, index=True)
+    document_id = Column(Integer, ForeignKey("documents.id", ondelete="SET NULL"), nullable=True, index=True)
+    interaction_type = Column(String, nullable=False, default="qa", index=True)  # qa, audit, clause_scan
+    user_prompt = Column(Text, nullable=False)
+    ai_response = Column(Text, nullable=False)
+    feedback_rating = Column(Integer, default=0)  # 1 = helpful, -1 = needs correction, 0 = neutral
+    user_correction = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=utc_now, index=True)
+
+
+# ----------------------------------------------
+# LearnedPattern -> Stores self-learned rules, preferences, and corrections.
+# ----------------------------------------------
+
+class LearnedPattern(Base):
+    __tablename__ = "learned_patterns"
+
+    id = Column(Integer, primary_key=True, index=True)
+    username = Column(String, nullable=False, default="global", index=True)
+    pattern_type = Column(String, nullable=False, default="preference", index=True)  # preference, clause_rule, risk_correction, domain_fact
+    topic = Column(String, nullable=False, index=True)
+    learned_instruction = Column(Text, nullable=False)
+    source_prompt = Column(Text, nullable=True)
+    confidence_score = Column(Integer, default=80)
+    usage_count = Column(Integer, default=0)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
