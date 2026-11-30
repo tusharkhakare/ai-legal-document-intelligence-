@@ -132,6 +132,17 @@ def health_check():
     }
 
 # ----------------------------------------------
+# Database Session Dependency
+# ----------------------------------------------
+
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+# ----------------------------------------------
 # Document Q&A
 # ----------------------------------------------
 
@@ -232,17 +243,6 @@ def get_analysis_progress(thread_id: str):
         "thread_id": thread_id,
         "stage": analysis_progress.get(thread_id, "starting")
     }
-
-# ----------------------------------------------
-# Database Session Dependency
-# ----------------------------------------------
-
-def get_db():
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
 
 # ----------------------------------------------
 # Upload Document with Security Validations
