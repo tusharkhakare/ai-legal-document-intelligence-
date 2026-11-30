@@ -8,8 +8,10 @@ services:
       - "8000:8000"
     volumes:
       - ./uploads:/app/uploads
-      - ./legal_documents.db:/app/legal_documents.db
+      - ./data:/app/data
       - ./vector_store:/app/vector_store
+    environment:
+      DATABASE_URL: sqlite:///./data/legal_documents.db
     env_file:
       - .env
     restart: unless-stopped

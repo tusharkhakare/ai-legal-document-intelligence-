@@ -30,15 +30,15 @@ COPY run.py .
 
 RUN mkdir -p uploads
 
-# Cloud platforms assign a dynamic PORT environment variable (default 8501)
-ENV PORT=8501
+# Cloud platforms (Hugging Face Spaces uses 7860 by default)
+ENV PORT=7860
 ENV BACKEND_URL=http://127.0.0.1:8000
 ENV STREAMLIT_SERVER_HEADLESS=true
 ENV STREAMLIT_SERVER_ENABLE_CORS=false
-ENV STREAMLIT_SERVER_PORT=8501
+ENV STREAMLIT_SERVER_PORT=7860
 ENV STREAMLIT_SERVER_ADDRESS=0.0.0.0
 
-EXPOSE 8501 8000
+EXPOSE 7860 8000
 
 # Start script that launches both backend and frontend in one container
 CMD ["python", "run.py"]
