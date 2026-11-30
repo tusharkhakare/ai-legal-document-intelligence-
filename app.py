@@ -62,17 +62,15 @@ def load_css(file_path="static/styles.css"):
 load_css()
 
 # ============================================================
-# AUTHENTICATION / ADMIN STATE
+# AUTHENTICATION / SESSION STATE
 # ============================================================
-
-ADMIN_CREDENTIALS = {
-    "admin": "admin123",
-    "legal_lead": "tata2026",
-    "reviewer": "review123"
-}
 
 if "auth_user" not in st.session_state:
     st.session_state.auth_user = None
+if "auth_name" not in st.session_state:
+    st.session_state.auth_name = None
+if "auth_role" not in st.session_state:
+    st.session_state.auth_role = "user"
 
 if "sessions" not in st.session_state:
     st.session_state.sessions = {
@@ -125,35 +123,121 @@ def get_sample_contracts():
     return files
 
 # ============================================================
-# ADMIN LOGIN VIEW
+# LOGIN & SIGN UP VIEW (Email/Gmail + Password & Google OAuth)
 # ============================================================
 
+def _handle_google_callback():
+    """Handle Google OAuth redirect callback if ?code= is present in URL."""
+    oauth_code = st.query_params.get("code")
+    if oauth_code and not st.session_state.auth_user:
+        try:
+            res = requests.post(
+                f"{BACKEND_URL}/auth/google/callback",
+                json={"code": oauth_code},
+                timeout=15
+            )
+            if res.status_code == 200:
+                u = res.json()
+                st.session_state.auth_user = u["email"]
+                st.session_state.auth_name = u["full_name"]
+                st.session_state.auth_role = u.get("role", "user")
+                st.query_params.clear()
+                st.rerun()
+            else:
+                st.error(res.json().get("detail", "Google sign-in failed."))
+                st.query_params.clear()
+        except Exception as ex:
+            st.error(f"Google OAuth error: {ex}")
+
+
 def render_login_panel():
+    _handle_google_callback()
+
     st.markdown(
         """
         <div class="login-card">
             <div style="font-size: 38px; text-align: center; margin-bottom: 8px;">⚖️</div>
             <div class="login-title">Tata Legal Intelligence Portal</div>
-            <div class="login-sub">Sign in with authorized enterprise credentials to access audits and risk governance.</div>
+            <div class="login-sub">Sign in or create an account with your Gmail / Email to access legal audits and risk governance.</div>
         </div>
         """,
         unsafe_allow_html=True
     )
 
-    col1, col2, col3 = st.columns([1, 1.2, 1])
+    col1, col2, col3 = st.columns([1, 1.3, 1])
     with col2:
-        with st.form("login_form"):
-            username = st.text_input("Username", placeholder="e.g. admin or legal_lead")
-            password = st.text_input("Password", type="password", placeholder="••••••••")
-            submit = st.form_submit_button("Sign In to Portal", use_container_width=True)
+        tab_signin, tab_signup = st.tabs(["🔐 Sign In", "✨ Sign Up (Gmail / Email)"])
 
-            if submit:
-                if username in ADMIN_CREDENTIALS and ADMIN_CREDENTIALS[username] == password:
-                    st.session_state.auth_user = username
-                    st.success(f"Welcome back, {username}!")
-                    st.rerun()
-                else:
-                    st.error("Invalid username or password. (Hint for demo: admin / admin123)")
+        with tab_signin:
+            with st.form("login_form"):
+                email_in = st.text_input("Email / Gmail Address", placeholder="e.g. name@gmail.com")
+                password_in = st.text_input("Password", type="password", placeholder="••••••••")
+                submit = st.form_submit_button("Sign In to Portal", use_container_width=True)
+
+                if submit:
+                    if not email_in.strip() or not password_in:
+                        st.error("Please enter both your email and password.")
+                    else:
+                        try:
+                            res = requests.post(
+                                f"{BACKEND_URL}/auth/login",
+                                json={"email": email_in.strip(), "password": password_in},
+                                timeout=10
+                            )
+                            if res.status_code == 200:
+                                u = res.json()
+                                st.session_state.auth_user = u["email"]
+                                st.session_state.auth_name = u["full_name"]
+                                st.session_state.auth_role = u.get("role", "user")
+                                st.success(f"Welcome back, {u['full_name']}!")
+                                st.rerun()
+                            else:
+                                st.error(res.json().get("detail", "Invalid email or password."))
+                        except Exception as ex:
+                            st.error(f"Authentication service unavailable: {ex}")
+
+            # Optional One-Click Google (Gmail) OAuth button
+            try:
+                g_res = requests.get(f"{BACKEND_URL}/auth/google/url", timeout=3)
+                if g_res.status_code == 200 and g_res.json().get("configured"):
+                    auth_url = g_res.json()["auth_url"]
+                    st.link_button("🔵 Continue with Google (Gmail)", auth_url, use_container_width=True)
+            except Exception:
+                pass
+
+        with tab_signup:
+            with st.form("signup_form"):
+                full_name = st.text_input("Full Name", placeholder="e.g. Tushar Khakare")
+                signup_email = st.text_input("Gmail / Email Address", placeholder="e.g. name@gmail.com")
+                signup_pw = st.text_input("Password (min 6 characters)", type="password", placeholder="••••••••")
+                signup_pw2 = st.text_input("Confirm Password", type="password", placeholder="••••••••")
+                signup_btn = st.form_submit_button("Create Account", use_container_width=True)
+
+                if signup_btn:
+                    if signup_pw != signup_pw2:
+                        st.error("Passwords do not match.")
+                    else:
+                        try:
+                            res = requests.post(
+                                f"{BACKEND_URL}/auth/signup",
+                                json={
+                                    "full_name": full_name.strip(),
+                                    "email": signup_email.strip(),
+                                    "password": signup_pw
+                                },
+                                timeout=10
+                            )
+                            if res.status_code == 200:
+                                u = res.json()
+                                st.session_state.auth_user = u["email"]
+                                st.session_state.auth_name = u["full_name"]
+                                st.session_state.auth_role = u.get("role", "user")
+                                st.success("Account created! Signing you in...")
+                                st.rerun()
+                            else:
+                                st.error(res.json().get("detail", "Could not create account."))
+                        except Exception as ex:
+                            st.error(f"Registration error: {ex}")
 
 # Check if authenticated
 if not st.session_state.auth_user:
@@ -294,10 +378,35 @@ with st.sidebar:
         st.warning("🟡 Backend Offline")
 
     # User Profile & Logout
-    st.markdown(f"👤 Signed in as: **{st.session_state.auth_user}**")
+    display_name = st.session_state.get("auth_name") or st.session_state.auth_user
+    role_badge = "🛡️ Admin" if st.session_state.get("auth_role") == "admin" else "👤 User"
+    st.markdown(f"{role_badge}: **{display_name}**  \n`{st.session_state.auth_user}`")
     if st.button("Sign Out", use_container_width=True):
         st.session_state.auth_user = None
+        st.session_state.auth_name = None
+        st.session_state.auth_role = "user"
         st.rerun()
+
+    # Admin-only User Access Panel
+    if st.session_state.get("auth_role") == "admin":
+        with st.expander("👥 Admin: Manage Users"):
+            try:
+                u_res = requests.get(f"{BACKEND_URL}/auth/users", timeout=5)
+                if u_res.status_code == 200:
+                    for usr in u_res.json():
+                        status_txt = "Active" if usr["is_active"] else "Disabled"
+                        st.markdown(f"**{usr['full_name']}** ({usr['role']})  \n`{usr['email']}` • {status_txt}")
+                        if usr["email"] != st.session_state.auth_user:
+                            btn_label = "Disable" if usr["is_active"] else "Enable"
+                            if st.button(f"{btn_label} {usr['email']}", key=f"adm_usr_{usr['id']}"):
+                                requests.patch(
+                                    f"{BACKEND_URL}/auth/users/{usr['id']}/status",
+                                    json={"is_active": not usr["is_active"]},
+                                    timeout=5
+                                )
+                                st.rerun()
+            except Exception:
+                st.caption("Backend offline — cannot load users.")
 
 # ============================================================
 # HERO HEADER BANNER (Matching Reference Design)

@@ -1,8 +1,11 @@
+import hashlib
+import hmac
+import os
 from typing import List, Optional
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from backend.models import Clause, Document, LearnedPattern, ReviewDecision, RiskFlag, UserPromptMemory
+from backend.models import Clause, Document, LearnedPattern, ReviewDecision, RiskFlag, User, UserPromptMemory
 
 # ----------------------------------------------
 # Document CRUD
@@ -424,3 +427,96 @@ def delete_learned_pattern(db: Session, pattern_id: int) -> bool:
         db.commit()
         return True
     return False
+
+
+# ----------------------------------------------
+# User Authentication & Management CRUD
+# ----------------------------------------------
+
+def hash_password(password: str) -> str:
+    """Hash a password with a random 16-byte salt using PBKDF2-HMAC-SHA256."""
+    salt = os.urandom(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 100_000)
+    return f"{salt.hex()}:{dk.hex()}"
+
+
+def verify_password(password: str, stored_hash: Optional[str]) -> bool:
+    """Verify a plaintext password against a stored salt:hash string."""
+    if not stored_hash or ":" not in stored_hash:
+        return False
+    try:
+        salt_hex, hash_hex = stored_hash.split(":", 1)
+        salt = bytes.fromhex(salt_hex)
+        expected = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 100_000).hex()
+        return hmac.compare_digest(expected, hash_hex)
+    except Exception:
+        return False
+
+
+def get_user_by_email(db: Session, email: str) -> Optional[User]:
+    """Fetch a user by normalized lowercase email."""
+    return db.query(User).filter(User.email == email.strip().lower()).first()
+
+
+def create_user(
+    db: Session,
+    email: str,
+    full_name: str,
+    password: Optional[str] = None,
+    auth_provider: str = "email",
+    role: str = "user"
+) -> User:
+    """Create a new user account."""
+    user = User(
+        email=email.strip().lower(),
+        full_name=full_name.strip(),
+        password_hash=hash_password(password) if password else None,
+        auth_provider=auth_provider,
+        role=role,
+        is_active=1
+    )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+def authenticate_user(db: Session, email: str, password: str) -> Optional[User]:
+    """Authenticate an email/password user if active and password matches."""
+    user = get_user_by_email(db, email)
+    if not user or not user.is_active:
+        return None
+    if not verify_password(password, user.password_hash):
+        return None
+    return user
+
+
+def get_all_users(db: Session, limit: int = 100, offset: int = 0) -> List[User]:
+    """Return registered users for admin management."""
+    return db.query(User).order_by(User.id.desc()).offset(offset).limit(limit).all()
+
+
+def set_user_active_status(db: Session, user_id: int, is_active: bool) -> Optional[User]:
+    """Enable or disable a user account."""
+    user = db.query(User).filter(User.id == user_id).first()
+    if user:
+        user.is_active = 1 if is_active else 0
+        db.commit()
+        db.refresh(user)
+    return user
+
+
+def ensure_default_admin(db: Session) -> None:
+    """Ensure at least one admin account exists using env vars or safe defaults."""
+    admin_email = os.getenv("ADMIN_EMAIL", "admin@tatalegal.ai").strip().lower()
+    admin_password = os.getenv("ADMIN_PASSWORD", "admin123")
+    existing = get_user_by_email(db, admin_email)
+    if not existing:
+        create_user(
+            db=db,
+            email=admin_email,
+            full_name="Enterprise Admin",
+            password=admin_password,
+            auth_provider="email",
+            role="admin"
+        )

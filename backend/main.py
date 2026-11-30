@@ -2,6 +2,8 @@ import asyncio
 import os
 import re
 from typing import List, Optional
+from urllib.parse import urlencode
+import requests as http_requests
 
 from fastapi import FastAPI, Depends, UploadFile, File, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -37,7 +39,13 @@ from backend.crud import (
     update_prompt_feedback,
     create_or_update_learned_pattern,
     get_learned_patterns,
-    delete_learned_pattern
+    delete_learned_pattern,
+    get_user_by_email,
+    create_user,
+    authenticate_user,
+    get_all_users,
+    set_user_active_status,
+    ensure_default_admin
 )
 
 from graph.graph import graph
@@ -107,6 +115,22 @@ class TeachRuleRequest(BaseModel):
     learned_instruction: str
     pattern_type: Optional[str] = "preference"
     username: Optional[str] = "global"
+
+class SignUpRequest(BaseModel):
+    full_name: str
+    email: str
+    password: str
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+class GoogleCallbackRequest(BaseModel):
+    code: str
+    redirect_uri: Optional[str] = None
+
+class UserStatusRequest(BaseModel):
+    is_active: bool
 
 # ----------------------------------------------
 # Create Database Tables
@@ -959,3 +983,176 @@ def remove_learned_pattern(pattern_id: int, db: Session = Depends(get_db)):
     if not deleted:
         raise HTTPException(status_code=404, detail="Learned pattern not found")
     return {"deleted": True, "id": pattern_id}
+
+
+# ----------------------------------------------
+# Authentication & Google (Gmail) OAuth Endpoints
+# ----------------------------------------------
+
+EMAIL_REGEX = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
+
+
+@app.post("/auth/signup")
+def signup_user(request: SignUpRequest, db: Session = Depends(get_db)):
+    """Register a new user with Email/Gmail and Password."""
+    ensure_default_admin(db)
+    email = request.email.strip().lower()
+    if not EMAIL_REGEX.match(email):
+        raise HTTPException(status_code=400, detail="Please enter a valid email address (e.g. name@gmail.com).")
+    if len(request.password) < 6:
+        raise HTTPException(status_code=400, detail="Password must be at least 6 characters long.")
+    if not request.full_name.strip():
+        raise HTTPException(status_code=400, detail="Full name is required.")
+
+    if get_user_by_email(db, email):
+        raise HTTPException(status_code=409, detail="An account with this email already exists. Please sign in.")
+
+    user = create_user(
+        db=db,
+        email=email,
+        full_name=request.full_name.strip(),
+        password=request.password,
+        auth_provider="email",
+        role="user"
+    )
+    return {
+        "id": user.id,
+        "email": user.email,
+        "full_name": user.full_name,
+        "role": user.role,
+        "auth_provider": user.auth_provider
+    }
+
+
+@app.post("/auth/login")
+def login_user(request: LoginRequest, db: Session = Depends(get_db)):
+    """Authenticate an existing user with Email/Gmail and Password."""
+    ensure_default_admin(db)
+    identifier = request.email.strip().lower()
+    if identifier == "admin":
+        identifier = os.getenv("ADMIN_EMAIL", "admin@tatalegal.ai").strip().lower()
+
+    user = authenticate_user(db, identifier, request.password)
+    if not user:
+        raise HTTPException(status_code=401, detail="Invalid email/password or account disabled.")
+
+    return {
+        "id": user.id,
+        "email": user.email,
+        "full_name": user.full_name,
+        "role": user.role,
+        "auth_provider": user.auth_provider
+    }
+
+
+@app.get("/auth/google/url")
+def get_google_oauth_url(redirect_uri: Optional[str] = None):
+    """Return Google OAuth2 authorization URL if GOOGLE_CLIENT_ID is configured."""
+    client_id = os.getenv("GOOGLE_CLIENT_ID", "").strip()
+    client_secret = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
+    if not client_id or not client_secret:
+        return {"configured": False, "auth_url": None}
+
+    effective_redirect = redirect_uri or os.getenv("GOOGLE_REDIRECT_URI", "http://localhost:8501")
+    params = urlencode({
+        "client_id": client_id,
+        "redirect_uri": effective_redirect,
+        "response_type": "code",
+        "scope": "openid email profile",
+        "access_type": "offline",
+        "prompt": "select_account"
+    })
+    return {
+        "configured": True,
+        "auth_url": f"https://accounts.google.com/o/oauth2/v2/auth?{params}"
+    }
+
+
+@app.post("/auth/google/callback")
+def google_oauth_callback(request: GoogleCallbackRequest, db: Session = Depends(get_db)):
+    """Exchange Google OAuth code for Gmail profile and sign in/up the user."""
+    ensure_default_admin(db)
+    client_id = os.getenv("GOOGLE_CLIENT_ID", "").strip()
+    client_secret = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
+    effective_redirect = request.redirect_uri or os.getenv("GOOGLE_REDIRECT_URI", "http://localhost:8501")
+
+    if not client_id or not client_secret:
+        raise HTTPException(status_code=503, detail="Google OAuth is not configured on the server.")
+
+    token_res = http_requests.post(
+        "https://oauth2.googleapis.com/token",
+        data={
+            "code": request.code,
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "redirect_uri": effective_redirect,
+            "grant_type": "authorization_code"
+        },
+        timeout=15
+    )
+    if token_res.status_code != 200:
+        raise HTTPException(status_code=401, detail="Failed to verify Google OAuth code.")
+
+    access_token = token_res.json().get("access_token")
+    info_res = http_requests.get(
+        "https://www.googleapis.com/oauth2/v2/userinfo",
+        headers={"Authorization": f"Bearer {access_token}"},
+        timeout=15
+    )
+    if info_res.status_code != 200:
+        raise HTTPException(status_code=401, detail="Failed to fetch Google user profile.")
+
+    profile = info_res.json()
+    email = (profile.get("email") or "").strip().lower()
+    full_name = (profile.get("name") or email.split("@")[0]).strip()
+    if not email:
+        raise HTTPException(status_code=400, detail="Google account did not return an email address.")
+
+    user = get_user_by_email(db, email)
+    if not user:
+        user = create_user(
+            db=db,
+            email=email,
+            full_name=full_name,
+            password=None,
+            auth_provider="google",
+            role="user"
+        )
+    elif not user.is_active:
+        raise HTTPException(status_code=403, detail="This account has been deactivated by an administrator.")
+
+    return {
+        "id": user.id,
+        "email": user.email,
+        "full_name": user.full_name,
+        "role": user.role,
+        "auth_provider": user.auth_provider
+    }
+
+
+@app.get("/auth/users")
+def list_users(limit: int = Query(default=100, ge=1, le=500), offset: int = Query(default=0, ge=0), db: Session = Depends(get_db)):
+    """List all registered users for the admin panel."""
+    ensure_default_admin(db)
+    users = get_all_users(db, limit=limit, offset=offset)
+    return [
+        {
+            "id": u.id,
+            "email": u.email,
+            "full_name": u.full_name,
+            "auth_provider": u.auth_provider,
+            "role": u.role,
+            "is_active": bool(u.is_active),
+            "created_at": u.created_at
+        }
+        for u in users
+    ]
+
+
+@app.patch("/auth/users/{user_id}/status")
+def update_user_status(user_id: int, request: UserStatusRequest, db: Session = Depends(get_db)):
+    """Activate or deactivate a user account."""
+    user = set_user_active_status(db, user_id, request.is_active)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    return {"id": user.id, "email": user.email, "is_active": bool(user.is_active)}
