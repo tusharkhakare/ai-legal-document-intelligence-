@@ -1432,7 +1432,7 @@ def analyze_realtime_clause(clause_text: str, contract_type: str = "Commercial C
     """
     memory_block = f"\nLEARNED USER RULES & PAST PREFERENCES (Apply these to your analysis):\n{memory_context}\n" if memory_context else ""
     prompt = f"""
-You are a senior enterprise legal counsel and contract risk specialist for Tata Group.
+You are a senior enterprise legal counsel and contract risk specialist.
 Analyze the following real-world legal clause submitted for instant open-world risk assessment.
 
 CONTRACT CONTEXT: {contract_type}

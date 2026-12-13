@@ -1,5 +1,5 @@
 const API = "";
-const STORAGE_KEY = "tata_legal_user";
+const STORAGE_KEY = "ai_legal_user";
 
 const state = {
   user: null,

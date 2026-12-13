@@ -1,5 +1,5 @@
 """
-Single-command launcher for Tata AI Legal Document Intelligence.
+Single-command launcher for AI Legal Intelligence.
 Runs the FastAPI backend + built-in modern HTML/CSS/JS frontend on one port.
 """
 
@@ -29,7 +29,7 @@ def check_keys():
 
 
 def main():
-    print("\n⚖️  Starting Tata AI Legal Document Intelligence...")
+    print("\n⚖️  Starting AI Legal Intelligence...")
     check_keys()
 
     port = int(os.getenv("PORT", "8000"))

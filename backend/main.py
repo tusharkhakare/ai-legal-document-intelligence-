@@ -83,7 +83,7 @@ async def lifespan(app: FastAPI):
     yield
 
 app = FastAPI(
-    title = "Tata AI Legal Document Intelligence API",
+    title = "AI Legal Intelligence API",
     version = "1.1.0",
     lifespan = lifespan
 )
@@ -177,7 +177,7 @@ def read_root():
     if os.path.isfile(index_path):
         return FileResponse(index_path)
     return {
-        "message": "Welcome to the Tata AI Legal Document Intelligence API",
+        "message": "Welcome to the AI Legal Intelligence API",
         "version": "1.1.0"
     }
 

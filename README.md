@@ -1,5 +1,5 @@
 ---
-title: Tata AI Legal Document Intelligence
+title: AI Legal Intelligence
 emoji: ⚖️
 colorFrom: blue
 colorTo: indigo
