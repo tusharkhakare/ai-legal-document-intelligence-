@@ -577,9 +577,9 @@ Your task is to identify the important clauses present in the provided document.
 Identify clauses based on their meaning and context, not only exact keyword matches.
 
 For every clause:
-- Give a clear clause name.
-- Extract the actual clause text from the document.
-- Do not invent or rewrite the clause.
+- Give a clear clause name in English.
+- Extract the actual clause text from the document. If the document is in a non-English language, accurately translate the extracted clause text into clear English while preserving all names, dates, numbers, and legal obligations.
+- Do not invent or omit obligations.
 - Only include clauses that are actually present in the document.
 
 Document text: 
@@ -717,6 +717,10 @@ class DocumentClassificationOutput(BaseModel):
         default="Use standard international legal and currency symbols.",
         description="Brief instruction on using that country's currency symbol, legal section symbols (e.g. § / Sec.), and local statutory terminology."
     )
+    source_language: str = Field(
+        default="English",
+        description="Primary language of the uploaded document (e.g., English, Hindi, Marathi, Spanish, French, German, Arabic)."
+    )
 
 
 def document_classification(state: Legal_Document_State):
@@ -760,7 +764,8 @@ Document text:
             "country": res.country or "International / Unspecified",
             "country_flag": res.country_flag or "🌐",
             "currency_symbol": res.currency_symbol or "$",
-            "legal_conventions": res.legal_conventions or "Use standard legal symbols."
+            "legal_conventions": res.legal_conventions or "Use standard legal symbols.",
+            "source_language": res.source_language or "English"
         }
     except Exception:
         matched_category = "other_legal_document"
@@ -1102,6 +1107,8 @@ not a final legal conclusion.
 
 13. JURISDICTION & SYMBOLS ({country}): Always use the detected country's currency symbol ({currency_sym}) and legal symbols/conventions ({legal_conv}) in rationales, warnings, and proposed solutions.
 
+14. ENGLISH OUTPUT: Even if the uploaded document is in another language, verify it accurately and write ALL risk titles, rationales, trap warnings, proposed solutions, and recommended actions in clear English.
+
 DETECTED JURISDICTION: {country} (Currency: {currency_sym})
 
 LEGAL REVIEW AGENT FINDINGS:
@@ -1244,6 +1251,8 @@ legal or compliance risks were identified.
 8. Keep the summary professional, concise, and suitable for a legal
 or compliance reviewer.
 
+9. Always write the entire final summary in clear English, even if the source document is in a non-English language.
+
 Use exactly this structure:
 
 📄 FINAL LEGAL DOCUMENT REVIEW
@@ -1345,6 +1354,8 @@ distinguishing between legal questions, document-specific questions,
 and questions unrelated to the legal domain.
 
 IMPORTANT RULES:
+
+0. Regardless of what language the uploaded document is written in, verify the evidence and always provide your final answer in clear English (unless the user explicitly asks for another language).
 
 1. If the user asks a GENERAL legal-domain question, provide a
 clear and simple general explanation using your general legal knowledge.

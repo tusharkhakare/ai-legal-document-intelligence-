@@ -369,8 +369,11 @@ function renderAnalysisResult(res) {
   $("download-report-btn").classList.remove("hidden");
   $("kpi-doctype").textContent = res.document_type || "Contract";
   const j = res.jurisdiction;
+  const langSuffix = j?.source_language && j.source_language.toLowerCase() !== "english"
+    ? ` • ${j.source_language} → EN`
+    : "";
   $("kpi-jurisdiction").textContent = j
-    ? `${j.country_flag || "🌐"} ${j.country || "Global"} (${j.currency_symbol || "$"})`
+    ? `${j.country_flag || "🌐"} ${j.country || "Global"} (${j.currency_symbol || "$"})${langSuffix}`
     : "🌐 International";
   $("kpi-clauses").textContent = (res.clauses || []).length;
   $("kpi-risks").textContent = (res.risk_flags || []).length;
