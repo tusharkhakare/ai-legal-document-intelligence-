@@ -23,6 +23,9 @@ class Document(Base):
     # Path where the file is saved on disk
     file_path = Column(String, nullable=True)
 
+    # Owner email for per-user workspace isolation
+    owner_email = Column(String, nullable=True, default="anonymous", index=True)
+
     # Upload timestamp
     uploaded_at = Column(DateTime, default=utc_now)
 

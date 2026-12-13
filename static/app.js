@@ -29,7 +29,11 @@ function toast(msg, isError = false) {
 }
 
 async function api(path, opts = {}) {
-  const res = await fetch(`${API}${path}`, opts);
+  const headers = new Headers(opts.headers || {});
+  if (state.user?.email) {
+    headers.set("X-User-Email", state.user.email);
+  }
+  const res = await fetch(`${API}${path}`, { ...opts, headers });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const msg = Array.isArray(data.detail)

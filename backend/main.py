@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import os
 import re
 import threading
@@ -7,10 +8,11 @@ from typing import List, Optional
 from urllib.parse import urlencode
 import requests as http_requests
 
-from fastapi import FastAPI, Depends, UploadFile, File, HTTPException, Query
+from fastapi import FastAPI, Depends, UploadFile, File, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
 from langgraph.types import Command
@@ -162,6 +164,11 @@ class UserStatusRequest(BaseModel):
 # ----------------------------------------------
 
 Base.metadata.create_all(bind = engine)
+try:
+    with engine.begin() as _conn:
+        _conn.execute(text("ALTER TABLE documents ADD COLUMN owner_email VARCHAR"))
+except Exception:
+    pass
 
 # ----------------------------------------------
 # Basic API Routing
@@ -309,16 +316,22 @@ MAX_UPLOAD_SIZE = 50 * 1024 * 1024 # 50 MB limit
 @app.post("/documents")
 async def add_document(
     file: UploadFile = File(...),
+    x_user_email: Optional[str] = Header(default=None),
+    username: Optional[str] = Query(default=None),
     db: Session = Depends(get_db)
 ):
+    owner = (x_user_email or username or "anonymous").strip().lower()
+    owner_dir = hashlib.sha256(owner.encode("utf-8")).hexdigest()[:12]
+
     # Sanitize filename against directory traversal
     raw_name = os.path.basename(file.filename)
     safe_name = re.sub(r'[^a-zA-Z0-9_.-]', '_', raw_name)
     if not safe_name:
         safe_name = "uploaded_document"
 
-    os.makedirs("uploads", exist_ok=True)
-    file_path = os.path.join("uploads", safe_name)
+    user_upload_dir = os.path.join("uploads", owner_dir)
+    os.makedirs(user_upload_dir, exist_ok=True)
+    file_path = os.path.join(user_upload_dir, safe_name)
 
     content = await file.read()
     if len(content) > MAX_UPLOAD_SIZE:
@@ -333,14 +346,16 @@ async def add_document(
     document = create_document(
         db = db,
         file_name = safe_name,
-        file_path = file_path
+        file_path = file_path,
+        owner_email = owner
     )
 
     return {
         "id": document.id,
         "file_name": document.file_name,
         "status": document.status,
-        "file_path": file_path
+        "file_path": file_path,
+        "owner_email": document.owner_email
     }
 
 # ----------------------------------------------
@@ -351,9 +366,12 @@ async def add_document(
 def read_documents(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
+    x_user_email: Optional[str] = Header(default=None),
+    username: Optional[str] = Query(default=None),
     db: Session = Depends(get_db)
 ):
-    documents = get_documents(db, limit=limit, offset=offset)
+    owner = (x_user_email or username or "").strip().lower() or None
+    documents = get_documents(db, limit=limit, offset=offset, owner_email=owner)
     return [
         {
             "id": document.id,
@@ -383,10 +401,19 @@ def read_single_document(document_id: int, db: Session = Depends(get_db)):
     }
 
 @app.delete("/documents/{document_id}")
-def remove_document(document_id: int, db: Session = Depends(get_db)):
+def remove_document(
+    document_id: int,
+    x_user_email: Optional[str] = Header(default=None),
+    username: Optional[str] = Query(default=None),
+    db: Session = Depends(get_db)
+):
     doc = get_document_by_id(db, document_id)
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
+
+    owner = (x_user_email or username or "").strip().lower()
+    if owner and doc.owner_email and doc.owner_email != owner:
+        raise HTTPException(status_code=403, detail="You can only delete your own documents.")
 
     # Clean up file on disk if it exists
     if doc.file_path and os.path.exists(doc.file_path):

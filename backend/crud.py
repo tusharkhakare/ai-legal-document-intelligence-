@@ -11,11 +11,13 @@ from backend.models import Clause, Document, LearnedPattern, ReviewDecision, Ris
 # Document CRUD
 # ----------------------------------------------
 
-def create_document(db: Session, file_name: str, file_path: str = None) -> Document:
-    """Create a new document record."""
+def create_document(db: Session, file_name: str, file_path: str = None, owner_email: str = "anonymous") -> Document:
+    """Create a new document record scoped to owner_email."""
+    normalized_owner = (owner_email or "anonymous").strip().lower()
     document = Document(
         file_name = file_name,
-        file_path = file_path
+        file_path = file_path,
+        owner_email = normalized_owner
     )
 
     db.add(document)
@@ -24,9 +26,12 @@ def create_document(db: Session, file_name: str, file_path: str = None) -> Docum
 
     return document
 
-def get_documents(db: Session, limit: int = 50, offset: int = 0) -> List[Document]:
-    """Get uploaded documents with optional pagination."""
-    return db.query(Document).order_by(Document.id.desc()).offset(offset).limit(limit).all()
+def get_documents(db: Session, limit: int = 50, offset: int = 0, owner_email: Optional[str] = None) -> List[Document]:
+    """Get uploaded documents, filtered by owner_email when provided."""
+    query = db.query(Document)
+    if owner_email:
+        query = query.filter(Document.owner_email == owner_email.strip().lower())
+    return query.order_by(Document.id.desc()).offset(offset).limit(limit).all()
 
 def get_document_by_id(db: Session, document_id: int) -> Optional[Document]:
     """Get a single document by its primary key ID."""
