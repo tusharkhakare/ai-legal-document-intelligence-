@@ -1096,14 +1096,14 @@ not a final legal conclusion.
 
 11. It is acceptable to return an empty list if no supported risks are identified.
 
-12. LEGAL TRAP DETECTION: Carefully check for hidden or one-sided legal traps such as:
+12. LEGAL TRAP & LOOPHOLE DETECTION: Carefully check every document for hidden traps OR exploitable legal loopholes such as:
     - Auto-renewal lock-ins with short/hidden opt-out windows
-    - Unlimited or uncapped liability / one-sided indemnification
-    - Unilateral right to change terms, pricing, or terminate without cause
+    - Unlimited/uncapped liability, missing liability cap, or one-sided indemnification
+    - Unilateral right to change terms, pricing, or terminate without cause (or missing termination/exit rights)
     - Overbroad IP ownership transfer (e.g., claiming pre-existing or unrelated IP)
-    - Hidden fees, liquidated damages, or harsh penalty clauses
-    - Overbroad non-compete, non-solicitation, or mandatory unfavorable arbitration/jurisdiction
-    If a risk is a legal trap, set `is_legal_trap` to `true`, write a plain-English `trap_warning` explaining the danger to the user, and provide a concrete `proposed_solution` (exact negotiation edit or safer clause wording). Otherwise set `is_legal_trap` to `false`.
+    - Hidden fees, liquidated damages, harsh penalties, or vague payment/refund terms
+    - Missing governing law/dispute resolution, or overbroad non-compete/mandatory unfavorable arbitration
+    If a risk is a legal trap or major loophole, set `is_legal_trap` to `true`, write a plain-English `trap_warning` explaining how it can hurt the user, and provide a concrete `proposed_solution` (exact negotiation edit or safer clause wording). Otherwise set `is_legal_trap` to `false`.
 
 13. JURISDICTION & SYMBOLS ({country}): Always use the detected country's currency symbol ({currency_sym}) and legal symbols/conventions ({legal_conv}) in rationales, warnings, and proposed solutions.
 

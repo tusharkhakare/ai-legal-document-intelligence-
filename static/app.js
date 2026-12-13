@@ -400,9 +400,14 @@ function renderAnalysisResult(res) {
 
   const risks = res.risk_flags || [];
   const traps = risks.filter((r) => r.is_legal_trap || r.trap_warning);
+  const trapCard = $("legal-traps-card");
+  trapCard.classList.remove("hidden");
   if (traps.length) {
-    $("legal-traps-card").classList.remove("hidden");
-    $("legal-traps-count").textContent = `${traps.length} Legal Trap${traps.length > 1 ? "s" : ""} Found`;
+    trapCard.classList.add("trap-alert");
+    trapCard.classList.remove("trap-clear");
+    $("legal-traps-title").textContent = "🚨 Legal Trap & Loophole Warning";
+    $("legal-traps-count").className = "badge badge-high";
+    $("legal-traps-count").textContent = `${traps.length} Trap${traps.length > 1 ? "s" : ""} / Loophole${traps.length > 1 ? "s" : ""}`;
     $("legal-traps-list").innerHTML = traps
       .map((t) => {
         const title = t.affected_clause ? `${t.affected_clause}` : (t.risk_type || "Hidden Legal Trap");
@@ -419,9 +424,14 @@ function renderAnalysisResult(res) {
         </div>`;
       })
       .join("");
-    toast(`⚠️ Warning: ${traps.length} legal trap(s) detected in this document!`, true);
+    toast(`⚠️ Warning: ${traps.length} legal trap/loophole(s) detected in this document!`, true);
   } else {
-    $("legal-traps-card").classList.add("hidden");
+    trapCard.classList.remove("trap-alert");
+    trapCard.classList.add("trap-clear");
+    $("legal-traps-title").textContent = "✅ Legal Trap & Loophole Check";
+    $("legal-traps-count").className = "badge badge-low";
+    $("legal-traps-count").textContent = "0 Traps Found";
+    $("legal-traps-list").innerHTML = `<div style="font-size:0.86rem;color:#6ee7b7;">No major legal traps or exploitable loopholes were detected in this document. Review any general risk flags below.</div>`;
   }
 
   if (risks.length) {
