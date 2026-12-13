@@ -17,6 +17,7 @@ class Legal_Document_State(TypedDict, total = False):
     missing_information : list # Missing information identified
     reasoning : str # Reason for sufficiency decision
     document_type : str # Document Classification
+    jurisdiction : dict # Detected country, flag, currency symbol, and legal conventions
     retrieved_guidance : list # Retrieval guidance 
     messages : Annotated[list, add_messages] # Messages exchanged between agent and tools
     agent_findings : str # Grounded findings produced by the Legal Review Agent

@@ -1,34 +1,33 @@
 """
 Centralized, thread-safe embedding model singleton for Tata AI Legal Document Intelligence.
-Avoids reloading multiple copies of the heavy HuggingFace sentence-transformers model.
+Uses lightweight Gemini Embeddings API so the app runs cleanly on 512MB free cloud tiers
+without loading heavy local PyTorch weights.
 """
 
 import os
 import threading
-from langchain_huggingface import HuggingFaceEmbeddings
+from dotenv import load_dotenv
+from langchain_google_genai import GoogleGenerativeAIEmbeddings
+
+load_dotenv()
 
 _embeddings = None
 _lock = threading.Lock()
 
-DEFAULT_EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
+DEFAULT_EMBEDDING_MODEL = os.getenv("GEMINI_EMBEDDING_MODEL", "gemini-embedding-001")
 
-def get_embeddings(model_name: str = DEFAULT_EMBEDDING_MODEL) -> HuggingFaceEmbeddings:
+
+def get_embeddings(model_name: str = DEFAULT_EMBEDDING_MODEL) -> GoogleGenerativeAIEmbeddings:
     """
-    Returns a shared singleton instance of the HuggingFace embedding model.
+    Returns a shared singleton instance of GoogleGenerativeAIEmbeddings.
     Thread-safe and initialized lazily on first access.
-    Prefers cached local weights when available to avoid network delays.
     """
     global _embeddings
     if _embeddings is None:
         with _lock:
             if _embeddings is None:
-                try:
-                    _embeddings = HuggingFaceEmbeddings(
-                        model_name = model_name,
-                        model_kwargs = {"local_files_only": True}
-                    )
-                except Exception:
-                    _embeddings = HuggingFaceEmbeddings(
-                        model_name = model_name
-                    )
+                _embeddings = GoogleGenerativeAIEmbeddings(
+                    model=model_name,
+                    google_api_key=os.getenv("GEMINI_API_KEY"),
+                )
     return _embeddings

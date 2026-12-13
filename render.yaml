@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: tata-legal-intelligence
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: PORT
+        value: "7860"
+      - key: HOST
+        value: "0.0.0.0"
+      - key: NO_BROWSER
+        value: "1"
+      - key: GEMINI_MODEL
+        value: "gemini-flash-lite-latest"
+      - key: GEMINI_API_KEY
+        sync: false

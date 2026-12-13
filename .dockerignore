@@ -18,13 +18,17 @@ __pycache__/
 *.pyo
 *.pyd
 
-# Streamlit
-.streamlit/
-
 # Local SQLite Database
 *.db
+*.db-shm
+*.db-wal
 *.sqlite
 *.sqlite3
+
+# Pre-built at Docker build time
+vector_store/
+.streamlit/
+tests/
 
 # User Uploads
 uploads/

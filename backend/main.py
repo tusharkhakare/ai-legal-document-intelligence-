@@ -1,12 +1,16 @@
 import asyncio
 import os
 import re
+import threading
+from contextlib import asynccontextmanager
 from typing import List, Optional
 from urllib.parse import urlencode
 import requests as http_requests
 
 from fastapi import FastAPI, Depends, UploadFile, File, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
 from langgraph.types import Command
@@ -51,6 +55,9 @@ from backend.crud import (
 from graph.graph import graph
 from graph.nodes import analysis_progress, document_qa, analyze_realtime_clause
 from rag.document_retriever import cleanup_document_vector_store
+from rag.create_embeddings import build_kb_embeddings
+from rag.embeddings import get_embeddings
+from rag.kb_retriever import get_kb_retriever
 from rag.memory_store import (
     save_memory_embedding,
     retrieve_relevant_memories,
@@ -58,9 +65,27 @@ from rag.memory_store import (
     _infer_topic
 )
 
+def _warmup_models():
+    """Preload embedding client and ensure KB vector store exists on startup."""
+    try:
+        if os.getenv("GEMINI_API_KEY"):
+            get_embeddings()
+            kb_dir = "vector_store/chroma_db"
+            if not os.path.isdir(kb_dir) or not os.listdir(kb_dir):
+                build_kb_embeddings(persist_dir=kb_dir)
+            get_kb_retriever()
+    except Exception as e:
+        print("Warmup warning:", repr(e), flush=True)
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    threading.Thread(target=_warmup_models, daemon=True).start()
+    yield
+
 app = FastAPI(
     title = "Tata AI Legal Document Intelligence API",
-    version = "1.1.0"
+    version = "1.1.0",
+    lifespan = lifespan
 )
 
 # ----------------------------------------------
@@ -142,8 +167,15 @@ Base.metadata.create_all(bind = engine)
 # Basic API Routing
 # ----------------------------------------------
 
+STATIC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")
+if os.path.isdir(STATIC_DIR):
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
 @app.get("/")
 def read_root():
+    index_path = os.path.join(STATIC_DIR, "index.html")
+    if os.path.isfile(index_path):
+        return FileResponse(index_path)
     return {
         "message": "Welcome to the Tata AI Legal Document Intelligence API",
         "version": "1.1.0"
@@ -326,6 +358,7 @@ def read_documents(
         {
             "id": document.id,
             "file_name": document.file_name,
+            "file_path": document.file_path,
             "document_type": document.document_type,
             "status": document.status,
             "final_summary": document.final_summary,
@@ -596,6 +629,8 @@ async def run_analysis(
             "thread_id": request.thread_id,
             "analysis_run_id": analysis_run_id,
             "document_type": result.get("document_type"),
+        "jurisdiction": result.get("jurisdiction"),
+            "jurisdiction": result.get("jurisdiction"),
             "document_vector_store_path": result.get("document_vector_store_path"),
             "clauses": result.get("clauses"),
             "risk_flags": result.get("risk_flags"),
@@ -708,6 +743,7 @@ async def run_analysis(
         "analysis_run_id": analysis_run_id,
         "status": "completed",
         "document_type": result.get("document_type"),
+        "jurisdiction": result.get("jurisdiction"),
         "document_vector_store_path": result.get("document_vector_store_path"),
         "clauses": result.get("clauses"),
         "risk_flags": result.get("risk_flags"),
@@ -792,6 +828,8 @@ async def submit_review(
             "analysis_run_id": new_run_id,
             "decision": request.decision,
             "document_type": result.get("document_type"),
+        "jurisdiction": result.get("jurisdiction"),
+            "jurisdiction": result.get("jurisdiction"),
             "document_vector_store_path": result.get("document_vector_store_path"),
             "clauses": result.get("clauses"),
             "risk_flags": result.get("risk_flags"),
@@ -814,6 +852,8 @@ async def submit_review(
             "decision": request.decision,
             "status": "escalated",
             "document_type": result.get("document_type"),
+        "jurisdiction": result.get("jurisdiction"),
+            "jurisdiction": result.get("jurisdiction"),
             "clauses": result.get("clauses"),
             "risk_flags": result.get("risk_flags"),
             "human_review_status": "escalated",
@@ -837,6 +877,7 @@ async def submit_review(
         "decision": request.decision,
         "status": "approved",
         "document_type": result.get("document_type"),
+        "jurisdiction": result.get("jurisdiction"),
         "document_vector_store_path": result.get("document_vector_store_path"),
         "clauses": result.get("clauses"),
         "risk_flags": result.get("risk_flags"),
@@ -1007,13 +1048,16 @@ def signup_user(request: SignUpRequest, db: Session = Depends(get_db)):
     if get_user_by_email(db, email):
         raise HTTPException(status_code=409, detail="An account with this email already exists. Please sign in.")
 
+    configured_admin = os.getenv("ADMIN_EMAIL", "").strip().lower()
+    role = "admin" if (configured_admin and email == configured_admin) else "user"
+
     user = create_user(
         db=db,
         email=email,
         full_name=request.full_name.strip(),
         password=request.password,
         auth_provider="email",
-        role="user"
+        role=role
     )
     return {
         "id": user.id,
@@ -1029,8 +1073,8 @@ def login_user(request: LoginRequest, db: Session = Depends(get_db)):
     """Authenticate an existing user with Email/Gmail and Password."""
     ensure_default_admin(db)
     identifier = request.email.strip().lower()
-    if identifier == "admin":
-        identifier = os.getenv("ADMIN_EMAIL", "admin@tatalegal.ai").strip().lower()
+    if not EMAIL_REGEX.match(identifier):
+        raise HTTPException(status_code=400, detail="Please enter a valid email address (e.g. name@gmail.com).")
 
     user = authenticate_user(db, identifier, request.password)
     if not user:
@@ -1053,7 +1097,7 @@ def get_google_oauth_url(redirect_uri: Optional[str] = None):
     if not client_id or not client_secret:
         return {"configured": False, "auth_url": None}
 
-    effective_redirect = redirect_uri or os.getenv("GOOGLE_REDIRECT_URI", "http://localhost:8501")
+    effective_redirect = redirect_uri or os.getenv("GOOGLE_REDIRECT_URI", "http://localhost:8000")
     params = urlencode({
         "client_id": client_id,
         "redirect_uri": effective_redirect,
@@ -1074,7 +1118,7 @@ def google_oauth_callback(request: GoogleCallbackRequest, db: Session = Depends(
     ensure_default_admin(db)
     client_id = os.getenv("GOOGLE_CLIENT_ID", "").strip()
     client_secret = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
-    effective_redirect = request.redirect_uri or os.getenv("GOOGLE_REDIRECT_URI", "http://localhost:8501")
+    effective_redirect = request.redirect_uri or os.getenv("GOOGLE_REDIRECT_URI", "http://localhost:8000")
 
     if not client_id or not client_secret:
         raise HTTPException(status_code=503, detail="Google OAuth is not configured on the server.")

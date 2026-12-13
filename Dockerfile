@@ -1,9 +1,9 @@
-FROM python:3.11-slim
+FROM python:3.13-slim
 
 WORKDIR /app
 
-# Install system libraries needed by OCR and image processing
-RUN apt-get update && apt-get install -y \
+# Install system libraries needed by OCR, PDF/image processing, and healthcheck
+RUN apt-get update && apt-get install -y --no-install-recommends \
     libxcb1 \
     libgl1 \
     libglib2.0-0 \
@@ -17,28 +17,33 @@ COPY requirements.txt .
 
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy all project source code and assets
+# Copy project source code and assets
 COPY backend ./backend
 COPY graph ./graph
 COPY rag ./rag
 COPY utils ./utils
 COPY knowledge_base ./knowledge_base
-COPY vector_store ./vector_store
+COPY sample_contracts ./sample_contracts
 COPY static ./static
-COPY app.py .
 COPY run.py .
 
-RUN mkdir -p uploads
+ENV PYTHONUNBUFFERED=1
+ENV TOKENIZERS_PARALLELISM=false
 
-# Cloud platforms (Hugging Face Spaces uses 7860 by default)
+# Pre-warm OCR models at build time and ensure writable directories
+RUN mkdir -p uploads vector_store \
+    && python -c "from rapidocr_onnxruntime import RapidOCR; RapidOCR()" \
+    && chmod -R 777 /app
+
+# Cloud platforms (Render injects PORT; fallback 7860)
 ENV PORT=7860
-ENV BACKEND_URL=http://127.0.0.1:8000
-ENV STREAMLIT_SERVER_HEADLESS=true
-ENV STREAMLIT_SERVER_ENABLE_CORS=false
-ENV STREAMLIT_SERVER_PORT=7860
-ENV STREAMLIT_SERVER_ADDRESS=0.0.0.0
+ENV HOST=0.0.0.0
+ENV NO_BROWSER=1
 
-EXPOSE 7860 8000
+EXPOSE 7860
 
-# Start script that launches both backend and frontend in one container
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+    CMD curl -f http://127.0.0.1:${PORT:-7860}/health || exit 1
+
+# Start FastAPI server + built-in static web UI
 CMD ["python", "run.py"]

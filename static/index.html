@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tata AI — Legal Document Intelligence</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/ui.css?v=3" />
+</head>
+<body>
+  <!-- AUTH VIEW -->
+  <div id="auth-view" class="auth-wrapper">
+    <div class="auth-card">
+      <div class="auth-logo">⚖️</div>
+      <h1 class="auth-title">Tata Legal Intelligence</h1>
+      <p class="auth-subtitle">Sign in or create an account with your Gmail / Email to access legal audits &amp; risk governance.</p>
+
+      <div class="segmented">
+        <button id="tab-btn-signin" class="active" type="button">🔐 Sign In</button>
+        <button id="tab-btn-signup" type="button">✨ Sign Up</button>
+      </div>
+
+      <form id="signin-form">
+        <div class="field">
+          <label for="signin-email">Email / Gmail Address</label>
+          <input id="signin-email" type="email" placeholder="name@gmail.com" required />
+        </div>
+        <div class="field">
+          <label for="signin-password">Password</label>
+          <input id="signin-password" type="password" placeholder="••••••••" required />
+        </div>
+        <button class="btn btn-primary btn-full" type="submit">Sign In to Portal</button>
+      </form>
+
+      <form id="signup-form" class="hidden">
+        <div class="field">
+          <label for="signup-name">Full Name</label>
+          <input id="signup-name" type="text" placeholder="Enter your full name" required />
+        </div>
+        <div class="field">
+          <label for="signup-email">Gmail / Email Address</label>
+          <input id="signup-email" type="email" placeholder="name@gmail.com" required />
+        </div>
+        <div class="field">
+          <label for="signup-password">Password (min 6 characters)</label>
+          <input id="signup-password" type="password" placeholder="••••••••" minlength="6" required />
+        </div>
+        <div class="field">
+          <label for="signup-password2">Confirm Password</label>
+          <input id="signup-password2" type="password" placeholder="••••••••" minlength="6" required />
+        </div>
+        <button class="btn btn-primary btn-full" type="submit">Create Account</button>
+      </form>
+
+      <div id="google-oauth-wrap" class="hidden" style="margin-top: 12px;">
+        <a id="google-oauth-btn" class="btn btn-secondary btn-full" href="#">🔵 Continue with Google (Gmail)</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- MAIN APP SHELL -->
+  <div id="app-view" class="app-shell hidden">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-icon">⚖️</div>
+        <div class="brand-text">
+          <h1>Tata Legal AI</h1>
+          <p>Contract Audit &amp; RAG</p>
+        </div>
+      </div>
+
+      <div class="user-pill">
+        <div class="user-meta">
+          <div class="user-name" id="user-display-name">User</div>
+          <div class="user-email" id="user-display-email"></div>
+        </div>
+        <button id="logout-btn" class="btn btn-secondary btn-sm" type="button">Sign Out</button>
+      </div>
+
+      <details id="admin-panel" class="hidden">
+        <summary>🛡️ Admin: Manage Users</summary>
+        <div id="admin-users-list" style="margin-top: 8px; display: flex; flex-direction: column; gap: 6px;"></div>
+      </details>
+
+      <div>
+        <div class="section-label">Document Hub</div>
+        <div id="dropzone" class="dropzone">
+          <div style="font-size: 20px;">📄</div>
+          <p><strong>Click or drop</strong> PDF / DOCX / TXT / ODT / Image</p>
+          <input id="file-input" type="file" accept=".pdf,.docx,.txt,.md,.odt,.png,.jpg,.jpeg" class="hidden" />
+        </div>
+      </div>
+
+      <div>
+        <div class="section-label">Documents</div>
+        <div id="doc-list" class="doc-list"></div>
+      </div>
+
+      <details>
+        <summary>🧠 Learned AI Rules</summary>
+        <div style="margin-top: 8px;">
+          <div class="inline-row" style="margin-bottom: 8px;">
+            <input id="teach-rule-input" type="text" placeholder="Teach AI a rule..." />
+            <button id="teach-rule-btn" class="btn btn-primary btn-sm" type="button">Save</button>
+          </div>
+          <div id="learned-rules-list" style="display: flex; flex-direction: column; gap: 6px;"></div>
+        </div>
+      </details>
+    </aside>
+
+    <main class="main">
+      <div class="topbar">
+        <div class="nav-tabs">
+          <button class="nav-tab active" data-tab="audit" type="button">📊 Audit &amp; Risk</button>
+          <button class="nav-tab" data-tab="qa" type="button">💬 Document Q&amp;A</button>
+          <button class="nav-tab" data-tab="clause" type="button">⚡ Clause Scanner</button>
+          <button class="nav-tab" data-tab="history" type="button">🕘 Memory History</button>
+        </div>
+        <div id="selected-doc-badge" class="badge badge-info">No document selected</div>
+      </div>
+
+      <!-- TAB: AUDIT & RISK -->
+      <section id="tab-audit">
+        <div class="card">
+          <div class="card-title">
+            <span>Run Automated Legal Audit</span>
+            <button id="download-report-btn" class="btn btn-secondary btn-sm hidden" type="button">⬇️ Export JSON</button>
+          </div>
+          <div class="inline-row">
+            <input id="audit-query-input" type="text" value="Identify all legal risks, liability caps, and compliance gaps in this contract." style="flex: 1; min-width: 240px;" />
+            <button id="run-audit-btn" class="btn btn-primary" type="button">🚀 Run AI Audit</button>
+          </div>
+          <div id="progress-wrap" class="hidden" style="margin-top: 12px;">
+            <div class="progress-bar"><div id="progress-fill" class="progress-fill"></div></div>
+            <div id="progress-label" style="font-size: 0.8rem; color: var(--text-muted);">Starting analysis...</div>
+          </div>
+        </div>
+
+        <div id="legal-traps-card" class="card trap-alert hidden">
+          <div class="card-title">
+            <span>🚨 Legal Trap Warning</span>
+            <span id="legal-traps-count" class="badge badge-high">0 Traps</span>
+          </div>
+          <div id="legal-traps-list"></div>
+        </div>
+
+        <div id="human-review-card" class="card hidden" style="border-color: rgba(245,158,11,0.45);">
+          <div class="card-title">
+            <span>⚠️ Human-in-the-Loop Review Required</span>
+            <span class="badge badge-medium">Awaiting Decision</span>
+          </div>
+          <p id="human-review-msg" style="font-size: 0.88rem; color: var(--text-muted); margin-bottom: 12px;"></p>
+          <div class="inline-row">
+            <button class="btn btn-success btn-sm" onclick="submitReview('approve')" type="button">✅ Approve</button>
+            <button class="btn btn-danger btn-sm" onclick="submitReview('flag_high_risk')" type="button">🚩 Flag High Risk</button>
+            <button class="btn btn-warn btn-sm" onclick="submitReview('re-analyze')" type="button">🔄 Re-Analyze</button>
+          </div>
+        </div>
+
+        <div id="audit-kpis" class="kpi-grid hidden">
+          <div class="kpi"><div class="kpi-label">Document Type</div><div id="kpi-doctype" class="kpi-value">—</div></div>
+          <div class="kpi"><div class="kpi-label">Jurisdiction</div><div id="kpi-jurisdiction" class="kpi-value">🌐 —</div></div>
+          <div class="kpi"><div class="kpi-label">Clauses Extracted</div><div id="kpi-clauses" class="kpi-value">0</div></div>
+          <div class="kpi"><div class="kpi-label">Risk Flags</div><div id="kpi-risks" class="kpi-value">0</div></div>
+          <div class="kpi"><div class="kpi-label">Review Status</div><div id="kpi-status" class="kpi-value">—</div></div>
+        </div>
+
+        <div id="summary-card" class="card hidden">
+          <div class="card-title">Executive Summary</div>
+          <div id="summary-body" style="font-size: 0.9rem; white-space: pre-wrap; color: var(--text-muted);"></div>
+        </div>
+
+        <div id="risks-card" class="card hidden">
+          <div class="card-title">Detected Risk Flags</div>
+          <div id="risks-list"></div>
+        </div>
+
+        <div id="clauses-card" class="card hidden">
+          <div class="card-title">Extracted Clauses</div>
+          <div id="clauses-list"></div>
+        </div>
+      </section>
+
+      <!-- TAB: DOCUMENT Q&A -->
+      <section id="tab-qa" class="hidden">
+        <div class="card">
+          <div class="card-title">Ask Questions About the Analyzed Document</div>
+          <div id="qa-chat-box" class="chat-box">
+            <div class="msg msg-ai">Run an audit on a document first, then ask any question about its clauses, obligations, or risks.</div>
+          </div>
+          <form id="qa-form" class="inline-row">
+            <input id="qa-input" type="text" placeholder="e.g. What is the termination notice period?" style="flex: 1;" required />
+            <button class="btn btn-primary" type="submit">Send</button>
+          </form>
+        </div>
+      </section>
+
+      <!-- TAB: CLAUSE SCANNER -->
+      <section id="tab-clause" class="hidden">
+        <div class="card">
+          <div class="card-title">Real-Time Clause Risk Scanner</div>
+          <div class="inline-row" style="margin-bottom: 12px;">
+            <select id="clause-type" style="max-width: 240px;">
+              <option>Commercial Contract</option>
+              <option>MSA / Vendor Agreement</option>
+              <option>NDA</option>
+              <option>Employment Agreement</option>
+              <option>SaaS / DPA</option>
+            </select>
+            <select id="clause-lang" style="max-width: 180px;">
+              <option>English</option>
+              <option>Hindi</option>
+              <option>Spanish</option>
+              <option>French</option>
+            </select>
+          </div>
+          <textarea id="clause-text" rows="5" placeholder="Paste any contract clause here to analyze risk and compliance..."></textarea>
+          <div style="margin-top: 12px;">
+            <button id="scan-clause-btn" class="btn btn-primary" type="button">⚡ Analyze Clause</button>
+          </div>
+        </div>
+        <div id="clause-result-card" class="card hidden"></div>
+      </section>
+
+      <!-- TAB: MEMORY HISTORY -->
+      <section id="tab-history" class="hidden">
+        <div class="card">
+          <div class="card-title">
+            <span>Prompt &amp; Audit History</span>
+            <button id="refresh-history-btn" class="btn btn-secondary btn-sm" type="button">Refresh</button>
+          </div>
+          <div id="history-list"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast-container" class="toast-container"></div>
+  <script src="/static/app.js?v=6"></script>
+</body>
+</html>

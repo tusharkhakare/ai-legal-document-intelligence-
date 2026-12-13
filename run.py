@@ -1,13 +1,14 @@
 """
 Single-command launcher for Tata AI Legal Document Intelligence.
-Runs both the FastAPI backend and Streamlit frontend together.
+Runs the FastAPI backend + built-in modern HTML/CSS/JS frontend on one port.
 """
 
 import os
 import sys
 import time
-import subprocess
+import threading
 import webbrowser
+
 
 def check_keys():
     from dotenv import load_dotenv
@@ -26,51 +27,30 @@ def check_keys():
         print("See .env.example for reference.")
         print("=" * 60 + "\n")
 
+
 def main():
     print("\n⚖️  Starting Tata AI Legal Document Intelligence...")
     check_keys()
 
-    # Step 1: Start FastAPI backend on port 8000
-    print("🚀 [1/2] Launching Backend API (port 8000)...")
-    backend_proc = subprocess.Popen(
-        [sys.executable, "-m", "uvicorn", "backend.main:app", "--host", "127.0.0.1", "--port", "8000"],
-        stdout=sys.stdout,
-        stderr=sys.stderr
-    )
+    port = int(os.getenv("PORT", "8000"))
+    host = os.getenv("HOST", "0.0.0.0")
+    display_url = f"http://localhost:{port}"
 
-    # Allow backend to bind port
-    time.sleep(2)
+    print(f"🚀 Launching Web UI & API on {display_url} ...")
 
-    port = os.getenv("PORT", "8501")
-    frontend_host = os.getenv("STREAMLIT_SERVER_ADDRESS", "0.0.0.0")
+    def _open_browser():
+        time.sleep(2)
+        try:
+            webbrowser.open(display_url)
+        except Exception:
+            pass
 
-    # Step 2: Start Streamlit Frontend
-    print(f"🌟 [2/2] Launching Streamlit UI (port {port})...")
-    frontend_proc = subprocess.Popen(
-        [
-            sys.executable, "-m", "streamlit", "run", "app.py",
-            "--server.port", port,
-            "--server.address", frontend_host,
-            "--server.headless", "true"
-        ],
-        stdout=sys.stdout,
-        stderr=sys.stderr
-    )
+    if os.getenv("NO_BROWSER", "").lower() not in ("1", "true"):
+        threading.Thread(target=_open_browser, daemon=True).start()
 
-    time.sleep(2)
-    try:
-        webbrowser.open("http://localhost:8501")
-    except Exception:
-        pass
+    import uvicorn
+    uvicorn.run("backend.main:app", host=host, port=port)
 
-    try:
-        backend_proc.wait()
-        frontend_proc.wait()
-    except KeyboardInterrupt:
-        print("\n🛑 Stopping servers...")
-        backend_proc.terminate()
-        frontend_proc.terminate()
-        print("Done!")
 
 if __name__ == "__main__":
     main()

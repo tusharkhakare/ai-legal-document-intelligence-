@@ -19,7 +19,7 @@ from langchain_groq import ChatGroq
 from langchain_openai import ChatOpenAI
 from langchain_core.messages import HumanMessage, ToolMessage
 from langchain_chroma import Chroma
-from langchain_huggingface import HuggingFaceEmbeddings
+from rag.embeddings import get_embeddings
 from langgraph.types import interrupt
 
 from graph.state import Legal_Document_State
@@ -46,12 +46,20 @@ def update_progress(thread_id, stage):
 import time
 
 GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-flash-lite-latest")
 OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "openrouter/free")
 
-# Track failing providers with auto-recovery cooldown (5 minutes)
+GEMINI_FALLBACK_MODELS = list(dict.fromkeys([
+    "gemini-flash-lite-latest",
+    GEMINI_MODEL,
+    "gemini-flash-latest",
+    "gemini-3-flash-preview",
+    "gemini-3.1-flash-lite",
+]))
+
+# Track failing providers with short auto-recovery cooldown (60 seconds)
 _disabled_providers = {}
-PROVIDER_COOLDOWN_SECONDS = 300
+PROVIDER_COOLDOWN_SECONDS = 60
 
 def is_provider_disabled(name: str) -> bool:
     if name not in _disabled_providers:
@@ -69,20 +77,29 @@ if os.getenv("GROQ_API_KEY"):
     try:
         groq_llm = ChatGroq(
             model = GROQ_MODEL,
-            api_key = os.getenv("GROQ_API_KEY")
+            api_key = os.getenv("GROQ_API_KEY"),
+            max_retries = 1,
+            timeout = 25,
         )
     except Exception as e:
         print("Groq init error:", repr(e))
 
-gemini_llm = None
+gemini_llms = []
 if os.getenv("GEMINI_API_KEY"):
-    try:
-        gemini_llm = ChatGoogleGenerativeAI(
-            model = GEMINI_MODEL,
-            google_api_key = os.getenv("GEMINI_API_KEY")
-        )
-    except Exception as e:
-        print("Gemini init error:", repr(e))
+    for _gm in GEMINI_FALLBACK_MODELS:
+        try:
+            gemini_llms.append((
+                _gm,
+                ChatGoogleGenerativeAI(
+                    model = _gm,
+                    google_api_key = os.getenv("GEMINI_API_KEY"),
+                    max_retries = 0,
+                    timeout = 20,
+                )
+            ))
+        except Exception as e:
+            print(f"Gemini ({_gm}) init error:", repr(e))
+gemini_llm = gemini_llms[0][1] if gemini_llms else None
 
 openrouter_llm = None
 if os.getenv("OPENROUTER_API_KEY"):
@@ -90,7 +107,9 @@ if os.getenv("OPENROUTER_API_KEY"):
         openrouter_llm = ChatOpenAI(
             model = OPENROUTER_MODEL,
             base_url = "https://openrouter.ai/api/v1",
-            api_key = os.getenv("OPENROUTER_API_KEY")
+            api_key = os.getenv("OPENROUTER_API_KEY"),
+            max_retries = 1,
+            timeout = 25,
         )
     except Exception as e:
         print("OpenRouter init error:", repr(e))
@@ -116,15 +135,14 @@ def invoke_structured_with_fallback(schema, prompt):
             disable_provider("groq")
 
     # ----------------------------------------------
-    # 2. Try Gemini
+    # 2. Try Gemini (fast model fallback)
     # ----------------------------------------------
-    if gemini_llm and not is_provider_disabled("gemini"):
+    for _gm, _g_llm in gemini_llms:
         try:
-            structured_llm = gemini_llm.with_structured_output(schema)
+            structured_llm = _g_llm.with_structured_output(schema)
             return structured_llm.invoke(prompt)
         except Exception as gemini_error:
-            print("Gemini Error:", repr(gemini_error), flush=True)
-            disable_provider("gemini")
+            print(f"Gemini ({_gm}) Error:", repr(gemini_error), flush=True)
 
     # ----------------------------------------------
     # 3. Try OpenRouter
@@ -156,14 +174,13 @@ def invoke_with_fallback(prompt):
             disable_provider("groq")
 
     # -----------------------------------------
-    # 2. Try Gemini
+    # 2. Try Gemini (fast model fallback)
     # -----------------------------------------
-    if gemini_llm and not is_provider_disabled("gemini"):
+    for _gm, _g_llm in gemini_llms:
         try:
-            return gemini_llm.invoke(prompt)
+            return _g_llm.invoke(prompt)
         except Exception as gemini_error:
-            print("Gemini Error:", repr(gemini_error), flush=True)
-            disable_provider("gemini")
+            print(f"Gemini ({_gm}) Error:", repr(gemini_error), flush=True)
 
     # -----------------------------------------
     # 3. Try OpenRouter
@@ -503,6 +520,11 @@ def parse_document(state: Legal_Document_State):
 
             raw_text = parse_odt(document_path)
 
+        elif extension in [".txt", ".md"]:
+
+            with open(document_path, "r", encoding="utf-8", errors="ignore") as f:
+                raw_text = f.read()
+
         else:
 
             raise ValueError(
@@ -672,43 +694,55 @@ Return the result using the required structured format.
     }
 
 # ----------------------------------------------
-# Document Classification
+# Document Classification & Country/Jurisdiction
 # ----------------------------------------------
+
+class DocumentClassificationOutput(BaseModel):
+    document_type: str = Field(
+        description="Exactly one of: vendor_agreement, service_agreement, policy_document, regulatory_filing, other_legal_document"
+    )
+    country: str = Field(
+        default="International / Unspecified",
+        description="Detected country or legal jurisdiction of the document (e.g., India, United States, United Kingdom, European Union, Singapore, UAE, Canada, Australia)."
+    )
+    country_flag: str = Field(
+        default="🌐",
+        description="Flag emoji for the detected country (e.g., 🇮🇳, 🇺🇸, 🇬🇧, 🇪🇺, 🇸🇬, 🇦🇪, 🇨🇦, 🇦🇺, or 🌐 if unspecified)."
+    )
+    currency_symbol: str = Field(
+        default="$",
+        description="Primary currency symbol for the detected country (e.g., ₹, $, £, €, S$, AED, C$, A$)."
+    )
+    legal_conventions: str = Field(
+        default="Use standard international legal and currency symbols.",
+        description="Brief instruction on using that country's currency symbol, legal section symbols (e.g. § / Sec.), and local statutory terminology."
+    )
+
 
 def document_classification(state: Legal_Document_State):
 
     raw_text = state["raw_text"]
 
     prompt = f"""
-You are a document classification assistant for a legal document intelligence system.
+You are a document classification and jurisdiction detection assistant for a legal document intelligence system.
 
-Classify the provided document into exactly ONE of these categories:
-
+1. Classify the provided document into exactly ONE of these categories:
 - vendor_agreement
 - service_agreement
 - policy_document
 - regulatory_filing
 - other_legal_document
 
+2. Identify the country / legal jurisdiction from governing law, addresses, currency, statutory references (e.g. Indian Contract Act / ₹ -> India 🇮🇳 ₹; Delaware/New York/California/$ -> United States 🇺🇸 $; England & Wales/£ -> United Kingdom 🇬🇧 £; GDPR/EU/€ -> European Union 🇪🇺 €; DIFC/UAE/AED -> UAE 🇦🇪 AED; Singapore/S$ -> Singapore 🇸🇬 S$).
+
 Rules:
-- Return exactly ONE category from the allowed categories.
-- If the document does not reasonably fit any of the first four categories,
-  classify it as other_legal_document.
-- Never invent a category outside the allowed categories and do not invent any information out of the context.
+- Return only one allowed category for document_type. If unsure, use other_legal_document.
+- Do not invent facts outside the document.
 
 Document text:
 
-{raw_text}
+{raw_text[:8000]}
 """
-
-    result = invoke_with_fallback(prompt)
-
-    document_type = result.content
-
-    if isinstance(document_type, list):
-        document_type = document_type[0]["text"]
-
-    raw_classification = str(document_type).strip().lower().replace("-", "_").replace(" ", "_")
 
     valid_categories = [
         "vendor_agreement",
@@ -718,9 +752,24 @@ Document text:
         "other_legal_document"
     ]
 
-    matched_category = next((c for c in valid_categories if c in raw_classification), None)
-    if not matched_category:
+    try:
+        res = invoke_structured_with_fallback(DocumentClassificationOutput, prompt)
+        raw_cat = str(res.document_type).strip().lower().replace("-", "_").replace(" ", "_")
+        matched_category = next((c for c in valid_categories if c in raw_cat), "other_legal_document")
+        jurisdiction = {
+            "country": res.country or "International / Unspecified",
+            "country_flag": res.country_flag or "🌐",
+            "currency_symbol": res.currency_symbol or "$",
+            "legal_conventions": res.legal_conventions or "Use standard legal symbols."
+        }
+    except Exception:
         matched_category = "other_legal_document"
+        jurisdiction = {
+            "country": "International / Unspecified",
+            "country_flag": "🌐",
+            "currency_symbol": "$",
+            "legal_conventions": "Use standard legal symbols."
+        }
 
     # Mark document classification as completed
     update_progress(
@@ -729,7 +778,8 @@ Document text:
     )
 
     return {
-        "document_type": matched_category
+        "document_type": matched_category,
+        "jurisdiction": jurisdiction
     }
 
 # ----------------------------------------------
@@ -815,6 +865,9 @@ approved knowledge base guidance.
 
 DOCUMENT TYPE:
 {state["document_type"]}
+
+DETECTED JURISDICTION:
+{(state.get("jurisdiction") or {}).get("country_flag", "🌐")} {(state.get("jurisdiction") or {}).get("country", "International / Unspecified")} (Currency: {(state.get("jurisdiction") or {}).get("currency_symbol", "$")} — {(state.get("jurisdiction") or {}).get("legal_conventions", "Use standard legal symbols.")})
 
 EXTRACTED CLAUSES:
 {clause_text}
@@ -943,6 +996,21 @@ class RiskFlag(BaseModel):
         description="Confidence score as a whole number percentage between 0 and 100."
     )
 
+    is_legal_trap: bool = Field(
+        default=False,
+        description="True if this is a dangerous or hidden legal trap (e.g., auto-renewal lock-in, unlimited/one-sided liability, hidden penalties, broad IP grab, unilateral changes, unfair arbitration/non-compete)."
+    )
+
+    trap_warning: str = Field(
+        default="",
+        description="Clear warning to the user explaining why this is a legal trap and its real-world impact."
+    )
+
+    proposed_solution: str = Field(
+        default="",
+        description="Concrete solution or safer replacement wording to fix or negotiate away the trap."
+    )
+
 class RiskAnalysisOutput(BaseModel):
     """
     Structured response returned by LLM Model for risk analysis.
@@ -959,6 +1027,10 @@ def risk_analysis(state: Legal_Document_State):
     agent_findings = state.get("agent_findings", "")
     clauses = state["clauses"]
     retrieved_guidance = state["retrieved_guidance"]
+    jurisdiction = state.get("jurisdiction") or {}
+    country = jurisdiction.get("country", "International / Unspecified")
+    currency_sym = jurisdiction.get("currency_symbol", "$")
+    legal_conv = jurisdiction.get("legal_conventions", "Use standard legal symbols.")
 
     # Formatting extracted clauses into readable text for the llm
     clause_text = ""
@@ -1018,6 +1090,19 @@ not a final legal conclusion.
 10. Return confidence as a numeric integer only. Do not write it as a word or decimal.
 
 11. It is acceptable to return an empty list if no supported risks are identified.
+
+12. LEGAL TRAP DETECTION: Carefully check for hidden or one-sided legal traps such as:
+    - Auto-renewal lock-ins with short/hidden opt-out windows
+    - Unlimited or uncapped liability / one-sided indemnification
+    - Unilateral right to change terms, pricing, or terminate without cause
+    - Overbroad IP ownership transfer (e.g., claiming pre-existing or unrelated IP)
+    - Hidden fees, liquidated damages, or harsh penalty clauses
+    - Overbroad non-compete, non-solicitation, or mandatory unfavorable arbitration/jurisdiction
+    If a risk is a legal trap, set `is_legal_trap` to `true`, write a plain-English `trap_warning` explaining the danger to the user, and provide a concrete `proposed_solution` (exact negotiation edit or safer clause wording). Otherwise set `is_legal_trap` to `false`.
+
+13. JURISDICTION & SYMBOLS ({country}): Always use the detected country's currency symbol ({currency_sym}) and legal symbols/conventions ({legal_conv}) in rationales, warnings, and proposed solutions.
+
+DETECTED JURISDICTION: {country} (Currency: {currency_sym})
 
 LEGAL REVIEW AGENT FINDINGS:
 {agent_findings}
@@ -1121,6 +1206,9 @@ using ONLY the information provided below.
 DOCUMENT TYPE:
 {state["document_type"]}
 
+DETECTED JURISDICTION:
+{(state.get("jurisdiction") or {}).get("country_flag", "🌐")} {(state.get("jurisdiction") or {}).get("country", "International / Unspecified")} (Currency: {(state.get("jurisdiction") or {}).get("currency_symbol", "$")} — {(state.get("jurisdiction") or {}).get("legal_conventions", "Use standard legal symbols.")})
+
 EXTRACTED CLAUSES:
 {clause_text}
 
@@ -1206,20 +1294,8 @@ Finalized
 # Load Embedding Model for Document Q&A
 # --------------------------------------------------
 
-qa_embeddings = None
-
 def get_qa_embeddings():
-
-    global qa_embeddings
-
-    # Load the embedding model only on first use
-    if qa_embeddings is None:
-
-        qa_embeddings = HuggingFaceEmbeddings(
-            model_name = "sentence-transformers/all-MiniLM-L6-v2"
-        )
-
-    return qa_embeddings
+    return get_embeddings()
 
 # --------------------------------------------------
 # Document Follow-up Q&A

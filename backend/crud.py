@@ -507,9 +507,11 @@ def set_user_active_status(db: Session, user_id: int, is_active: bool) -> Option
 
 
 def ensure_default_admin(db: Session) -> None:
-    """Ensure at least one admin account exists using env vars or safe defaults."""
-    admin_email = os.getenv("ADMIN_EMAIL", "admin@tatalegal.ai").strip().lower()
-    admin_password = os.getenv("ADMIN_PASSWORD", "admin123")
+    """Create an admin account only if both ADMIN_EMAIL and ADMIN_PASSWORD are explicitly configured."""
+    admin_email = os.getenv("ADMIN_EMAIL", "").strip().lower()
+    admin_password = os.getenv("ADMIN_PASSWORD", "").strip()
+    if not admin_email or not admin_password:
+        return
     existing = get_user_by_email(db, admin_email)
     if not existing:
         create_user(

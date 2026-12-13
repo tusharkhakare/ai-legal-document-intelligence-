@@ -1,3 +1,12 @@
+---
+title: Tata AI Legal Document Intelligence
+emoji: ⚖️
+colorFrom: blue
+colorTo: indigo
+sdk: docker
+app_port: 7860
+---
+
 # ⚖️ AI Legal Document Intelligence
 
 **Tushar Vijay Khakare**
