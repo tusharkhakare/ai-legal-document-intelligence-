@@ -555,8 +555,8 @@ def parse_document(state: Legal_Document_State):
 # ----------------------------------------------
 
 class Clause(BaseModel):
-    clause_name : str
-    clause_text : str
+    clause_name : str = Field(description="Clear clause title in English.")
+    clause_text : str = Field(description="Full clause text in English. If the source document is not in English, this MUST be an accurate English translation (never leave it in the original non-English language).")
 
 class Clause_Extraction(BaseModel):
     clauses : list[Clause]
@@ -570,15 +570,15 @@ def extract_clauses(state: Legal_Document_State):
     raw_text = state["raw_text"]
 
     prompt = f"""
-You are a legal document analysis assistant.
+You are a legal document analysis and translation assistant.
 
-Your task is to identify the important clauses present in the provided document.
+Your task is to identify the important clauses or sections present in the provided document and present them in English.
 
 Identify clauses based on their meaning and context, not only exact keyword matches.
 
-For every clause:
-- Give a clear clause name in English.
-- Extract the actual clause text from the document. If the document is in a non-English language, accurately translate the extracted clause text into clear English while preserving all names, dates, numbers, and legal obligations.
+CRITICAL RULES:
+- Give a clear `clause_name` in English.
+- Output `clause_text` in **English ONLY**. If the document is written in Spanish, Hindi, French, German, Arabic, or any other non-English language, you MUST translate the clause text accurately into clear English (preserving all names, dates, numbers, and obligations). Never copy non-English text verbatim into `clause_text`.
 - Do not invent or omit obligations.
 - Only include clauses that are actually present in the document.
 
